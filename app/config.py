@@ -17,21 +17,33 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 def _normalize_db_url(url: str) -> str:
     """Coerce a plain Postgres URL into an asyncpg SQLAlchemy URL.
 
-    Railway and Render hand out ``postgres://`` / ``postgresql://`` URLs, often
-    with a ``sslmode=require`` query parameter that asyncpg does not understand.
-    We rewrite the scheme to ``postgresql+asyncpg`` and drop ``sslmode`` (asyncpg
-    negotiates TLS with managed providers automatically).
+    Railway/Render/Neon/Supabase hand out ``postgres://`` / ``postgresql://``
+    URLs, often with libpq-only query params (``sslmode``, ``channel_binding``)
+    that asyncpg rejects. We rewrite the scheme to ``postgresql+asyncpg`` and
+    translate ``sslmode`` into asyncpg's ``ssl`` argument (required by Neon and
+    Supabase), dropping the params asyncpg cannot accept.
     """
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://") :]
     if url.startswith("postgresql://"):
         url = "postgresql+asyncpg://" + url[len("postgresql://") :]
 
-    if "+asyncpg" in url and "sslmode=" in url:
+    if "+asyncpg" in url and ("sslmode=" in url or "channel_binding=" in url):
         parts = urlsplit(url)
-        query = [(k, v) for k, v in parse_qsl(parts.query) if k != "sslmode"]
+        kept: list[tuple[str, str]] = []
+        ssl_value: str | None = None
+        for key, value in parse_qsl(parts.query):
+            if key in ("sslmode", "ssl"):
+                ssl_value = value
+            elif key == "channel_binding":
+                continue  # libpq-only; asyncpg rejects it
+            else:
+                kept.append((key, value))
+        if ssl_value:
+            disabled = ssl_value in ("disable", "allow", "false", "0")
+            kept.append(("ssl", "prefer" if disabled else "require"))
         url = urlunsplit(
-            (parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)
+            (parts.scheme, parts.netloc, parts.path, urlencode(kept), parts.fragment)
         )
     return url
 
