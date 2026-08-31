@@ -1,0 +1,43 @@
+services:
+  - type: web
+    name: inference-gateway
+    runtime: python
+    plan: free
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT"
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: inference-gateway-db
+          property: connectionString
+      - key: LLM_PROVIDER_API_KEY
+        sync: false
+      - key: ADMIN_API_KEY
+        generateValue: true
+      - key: RATE_LIMIT_PER_MIN
+        value: "15"
+      - key: MAX_REQUESTS_PER_DAY
+        value: "1500"
+      - key: PER_TOKEN_RATE
+        value: "0.0000005"
+      - key: GEMINI_MODEL
+        value: "gemini-2.5-flash"
+
+  # Scheduled billing aggregation (Render Cron Job). Runs hourly; adjust as needed.
+  - type: cron
+    name: inference-gateway-billing
+    runtime: python
+    schedule: "0 * * * *"
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "python -m scripts.run_billing"
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: inference-gateway-db
+          property: connectionString
+      - key: PER_TOKEN_RATE
+        value: "0.0000005"
+
+databases:
+  - name: inference-gateway-db
+    plan: free
